@@ -1,0 +1,9 @@
+# This file is used by RSpec to configure the test database
+# It should match your main database.yml configuration
+
+test:
+  adapter: postgresql
+  encoding: unicode
+  database: ai_agent_company_test
+  pool: 5
+  timeout: 5000

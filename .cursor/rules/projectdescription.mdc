@@ -1,0 +1,76 @@
+---
+description: "Backend architecture and MVP plan for a Rails-based multi-tenant platform to create and manage custom AI agents."
+globs:
+  - "**/*.rb"
+  - "**/*.yml"
+  - "**/*.json"
+  - "**/*.md"
+alwaysApply: true
+---
+
+# 1. Core ideas / Architecture Overview
+
+- **API-first Rails app (Rails API-only)**  
+  Stack: Postgres + Redis + Sidekiq for background processing.  
+
+- **Multi-tenant model**  
+  Organization / User with per-org API keys and billing.  
+
+- **Agent as a first-class resource**  
+  - Versions/config (prompt templates, tools, policies)  
+  - Knowledge sources (documents, websites, embeddings)  
+  - Runtime state (conversations)  
+
+- **Runtime components**  
+  - **Controller (Rails)** → handles requests (create agent, upload docs, kickoff training, query agent), stores config, schedules jobs.  
+  - **Orchestrator / Runtime** → executes steps (LLM calls, tool calls, memory lookups). MVP runs in Rails (Sidekiq); later move to isolated worker containers.  
+
+- **Knowledge ingestion pipeline**  
+  Text extraction → chunking → embeddings → vector DB index.  
+
+- **Pluggable layers**  
+  - LLM providers: OpenAI, Anthropic, local models  
+  - Vector DBs: Pinecone, Milvus, Postgres + pgvector  
+
+- **Tool adapters**  
+  Examples: search, SQL runner, calendar API, external HTTP tool. Tools must be explicit resources, enable/disable per agent.  
+
+- **Observability**  
+  Trace each request → LLM calls, tool calls, logs, audit trail.  
+
+- **Security**  
+  Per-org encryption, RBAC, API key rotation, PII policies, deletion, rate limiting, sandboxing.  
+
+---
+
+# 2. MVP Feature List (prioritized)
+
+- Org & user signup, API keys  
+- Create an Agent (name, description, role prompt)
+- Upload documents (PDF/TXT/HTML) → ingestion + text chunking  
+- Build embeddings + vector index (provider-backed)  
+- Query agent endpoint: RAG pipeline with citations & source links  
+- Conversation history (persisted messages)  
+- Background jobs (Sidekiq) for ingestion & embeddings  
+- Billing / usage metering (tokens, requests)  
+- Basic UI for managing agents (optional MVP)  
+- Tool integration: single tool (HTTP GET search) with toggle  
+
+---
+
+# 3. Data Model (core tables / models)
+
+```txt
+organizations (id, name, plan, settings, api_key, created_at)
+users (id, org_id, email, role, encrypted_password)
+agents (id, org_id, name, description, default_prompt, config(jsonb), status)
+agent_versions (agent_id, version_number, config_snapshot, created_at)
+knowledge_sources (id, org_id, agent_id, type, metadata, status)
+documents (id, knowledge_source_id, filename, content_type, blob ref)
+chunks (id, document_id, text, chunk_hash, tokens)
+embeddings (id, chunk_id, vector_reference, created_at)
+conversations (id, agent_id, org_id, user_id, metadata)
+messages (id, conversation_id, role, content, response_metadata)
+tools (id, org_id, name, type, config_json, enabled)
+tool_runs (id, tool_id, request_json, response_json, success, latency)
+usage_records (org_id, type, units, cost, timestamp)
