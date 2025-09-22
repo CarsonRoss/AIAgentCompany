@@ -10,9 +10,49 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2025_09_21_195100) do
+ActiveRecord::Schema[8.0].define(version: 2025_09_22_025032) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "agent_requests", force: :cascade do |t|
+    t.bigint "organization_id", null: false
+    t.bigint "user_id", null: false
+    t.string "title"
+    t.text "agent_goal"
+    t.text "description"
+    t.string "integration_type"
+    t.jsonb "sample_data"
+    t.jsonb "config"
+    t.integer "status", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "business_name"
+    t.index ["organization_id"], name: "index_agent_requests_on_organization_id"
+    t.index ["user_id"], name: "index_agent_requests_on_user_id"
+  end
+
+  create_table "agent_versions", force: :cascade do |t|
+    t.bigint "agent_id", null: false
+    t.integer "version_number", default: 1, null: false
+    t.jsonb "config_snapshot"
+    t.jsonb "validator_report"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["agent_id"], name: "index_agent_versions_on_agent_id"
+  end
+
+  create_table "agents", force: :cascade do |t|
+    t.bigint "organization_id", null: false
+    t.bigint "user_id", null: false
+    t.string "name"
+    t.text "description"
+    t.jsonb "config"
+    t.integer "status", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["organization_id"], name: "index_agents_on_organization_id"
+    t.index ["user_id"], name: "index_agents_on_user_id"
+  end
 
   create_table "api_keys", force: :cascade do |t|
     t.bigint "organization_id", null: false
@@ -70,6 +110,11 @@ ActiveRecord::Schema[8.0].define(version: 2025_09_21_195100) do
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
   end
 
+  add_foreign_key "agent_requests", "organizations"
+  add_foreign_key "agent_requests", "users"
+  add_foreign_key "agent_versions", "agents"
+  add_foreign_key "agents", "organizations"
+  add_foreign_key "agents", "users"
   add_foreign_key "api_keys", "organizations"
   add_foreign_key "api_usage_logs", "api_keys"
   add_foreign_key "api_usage_logs", "organizations"

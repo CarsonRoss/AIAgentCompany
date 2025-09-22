@@ -14,7 +14,12 @@ Rails.application.routes.draw do
 
   devise_for :users, controllers: { registrations: "users/registrations" }
 
+  resources :agent_requests, only: [ :index, :new, :create, :show ]
+
   namespace :api, defaults: { format: :json } do
     resources :api_keys, only: [ :index, :create, :destroy ]
+      member do
+        get :status    # /agent_requests/:id/status.json used by the front-end poller
+      end
   end
 end
