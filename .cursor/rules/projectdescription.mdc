@@ -10,104 +10,203 @@ alwaysApply: true
 
 # Product overview (core intent)
 
-This product is a SaaS platform where **a business can come, request an AI agent that automates a workflow inside their business, and receive a running AI agent hosted on our platform**. Think of it as “putting a person into their business — but it’s an AI agent that lives in our platform, integrates into the customer’s systems, and is accessible by the customer via API keys.” The business pays a monthly fee (subscription + usage) to keep the agent running.
+This product is a SaaS platform where a business can come, request an AI agent that automates a workflow inside their business, and receive a running AI agent hosted on our platform. Think of it as “putting a person into their business — but it’s an AI agent that lives in our platform, integrates into the customer’s systems, and is accessible by the customer via API keys.” The business pays a monthly fee (subscription + usage) to keep the agent running.
 
 Key guarantees:
-- The business requests an agent via the website or API.
-- The platform automatically builds a domain-specific agent (prompt templates, knowledge ingestion, tools, connectors).
-- The agent is hosted and executed in our platform (isolated per-tenant namespace).
-- The customer integrates the agent with their systems via API keys, connectors, and optional inbound webhooks or an on-prem connector.
-- Billing is monthly (subscription + usage). API keys gate and meter access.
+
+The business requests an agent via the website or API.
+
+The platform automatically builds a domain-specific agent (prompt templates, knowledge ingestion, tools, connectors).
+
+The agent is hosted and executed in our platform (isolated per-tenant namespace).
+
+The customer integrates the agent with their systems via API keys, connectors, and optional inbound webhooks or an on-prem connector.
+
+Billing is monthly (subscription + usage). API keys gate and meter access.
 
 ---
 
 # 1. Core ideas / Architecture Overview
 
-- **API-full Rails app (Rails app with UI + API)**  
-  Stack: Postgres + Redis + Sidekiq for background processing.  
+API-full Rails app (Rails app with UI + API)
+Stack: Postgres + Redis + Sidekiq for background processing.
 
-- **Multi-tenant model**  
-  Organization / User with per-org API keys, per-agent billing, and per-org isolation.
+Multi-tenant model
+Organization / User with per-org API keys, per-agent billing, and per-org isolation.
 
-- **Agent as a first-class resource**  
-  - Versions/config (prompt templates, tools, policies)  
-  - Knowledge sources (documents, websites, embeddings)  
-  - Integration configuration (connectors / webhooks / SDK keys)  
-  - Runtime state (conversations, logs, metrics)  
+Agent as a first-class resource
 
-- **Request → Auto-build → Integrate runtime** (high-level flow)
-  1. Customer submits **AgentRequest** (form + sample data / integration details).  
-  2. Platform validates request and optionally asks clarifying Qs.  
-  3. **Auto-provision pipeline**:
-     - Generate a domain-aware system prompt (role_prompt template + domain variables).
-     - Ingest provided knowledge (documents, site crawl, API schema).
-     - Create embeddings + vector index.
-     - Configure allowed tools (e.g., DB query, calendar, HTTP, SQL runner) per customer's chosen connectors.
-     - Run smoke tests (sample queries) and produce QA report.
-  4. If tests pass, agent transitions to **deployed** state and gets credentials (API keys) and integration instructions.
-  5. Customer uses the API keys or connectors to call the agent; platform meters usage and bills monthly.
+Versions/config (prompt templates, tools, policies)
 
-- **Orchestrator / Runtime**  
-  - Executes LLM calls, tool calls, and memory lookups; runs inside Sidekiq workers or isolated runtime pods for security and scaling.  
-  - Each agent runs in a namespaced environment with resource/time budgets and observability.
+Knowledge sources (documents, websites, embeddings)
 
-- **Pluggable layers**  
-  - LLM providers: OpenAI, Anthropic, local LLMs.  
-  - Vector DBs: Pinecone, Milvus, Postgres + pgvector.  
-  - Connector types: REST webhook, OAuth integrations (e.g., Google Calendar), database read-only adapters, inbound webhooks, and optional on-prem secure connector for enterprise data.
+Integration configuration (connectors / webhooks / SDK keys)
 
-- **Tools & connectors**  
-  - Tools are explicit, enabled per-agent, and restricted by policy (e.g., `can_access_tools: ["search","calendar","db_query"]`).  
-  - Connectors are configured during request or by admin and provide credentials / scopes for the agent.
+Runtime state (conversations, logs, metrics)
 
-- **Observability & Safety**  
-  - Tracing per-request (LLM calls, tool calls), logs, metrics, and audit trail.  
-  - DLP, profanity/content filters, and manual escalation flows.  
-  - Per-org encryption keys and RBAC for access control.
+Request → Auto-build → Integrate runtime (high-level flow)
+
+Customer submits AgentRequest (form + sample data / integration details).
+
+Platform validates request and optionally asks clarifying Qs.
+
+Auto-provision pipeline:
+
+Generate a domain-aware system prompt (role_prompt template + domain variables).
+
+Ingest provided knowledge (documents, site crawl, API schema).
+
+Create embeddings + vector index.
+
+Configure allowed tools (e.g., DB query, calendar, HTTP, SQL runner) per customer's chosen connectors.
+
+Run smoke tests (sample queries) and produce QA report.
+
+If tests pass, agent transitions to deployed state and gets credentials (API keys) and integration instructions.
+
+Customer uses the API keys or connectors to call the agent; platform meters usage and bills monthly.
+
+Orchestrator / Runtime
+
+Executes LLM calls, tool calls, and memory lookups; runs inside Sidekiq workers or isolated runtime pods for security and scaling.
+
+Each agent runs in a namespaced environment with resource/time budgets and observability.
+
+Pluggable layers
+
+LLM providers: OpenAI, Anthropic, local LLMs.
+
+Vector DBs: Pinecone, Milvus, Postgres + pgvector.
+
+Connector types: REST webhook, OAuth integrations (e.g., Google Calendar), database read-only adapters, inbound webhooks, and optional on-prem secure connector for enterprise data.
+
+Tools & connectors
+
+Tools are explicit, enabled per-agent, and restricted by policy (e.g., can_access_tools: ["search","calendar","db_query"]).
+
+Connectors are configured during request or by admin and provide credentials / scopes for the agent.
+
+Observability & Safety
+
+Tracing per-request (LLM calls, tool calls), logs, metrics, and audit trail.
+
+DLP, profanity/content filters, and manual escalation flows.
+
+Per-org encryption keys and RBAC for access control.
 
 ---
 
 # 2. Product flow & lifecycle (detailed)
 
-1. **Agent request stage**
-   - UI + API: `POST /agent_requests` with structured fields:
-     - business_name, contact, agent_goal, sample_data/examples, integration_type (e.g., REST webhook, DB read), required tools, SLA level.
-   - Store `AgentRequest` and kick off `AgentProvisionJob`.
+MVP Implementation Plan (Steps 1–19)
 
-2. **Provisioning / Auto-build**
-   - `AgentProvisionJob` runs steps:
-     - Normalize request & generate agent config (role_prompt + tool list).
-     - Ingest any uploaded sources (documents, CSV, sample DB schema).
-     - Chunk + embed docs → push to vector DB scoped to org.
-     - Create initial `agent_version` with config snapshot.
-     - Run automated validation suite (sample Q->expected response checks).
-   - If validation fails, mark request `needs_human_review` and surface UI for operator editing.
+Frontend UI for Agent Requests
 
-3. **Integration step**
-   - Provide multiple integration options:
-     - **API (recommended)**: the customer uses an API key (Authorization: `ApiKey <token>`) to call `POST /agents/:id/query` or `POST /runtime/:agent_id/invoke`.
-     - **Webhook / outbound**: platform can call customer webhooks when agent triggers actions.
-     - **OAuth connectors**: e.g., Google Workspace, Slack — agent acts on behalf of customer with scoped access.
-     - **DB adapter**: read-only connector to a customer's DB (via secure tunnel or on-prem connector).
-     - **On-prem connector (enterprise)**: a small appliance or agent that establishes secure outbound-only tunnel to the platform for sensitive data—no inbound access required.
-   - Integration configuration is stored on `Agent.integration_settings` (encrypted).
+Form fields: business_name, agent_goal, integration_type, sample_data.
 
-4. **Deployment & access**
-   - Agent enters `deployed` state with an Active `agent_version`.  
-   - Present customer with:
-     - API credentials (org API key + agent id).
-     - Example SDK snippets (curl, Ruby, JavaScript).
-     - Integration guide (webhooks, OAuth flows).
-   - Provide a test sandbox endpoint for initial smoke tests.
+Display list of agent requests.
 
-5. **Runtime & monitoring**
-   - All calls to agent go through the orchestrator with per-call tracing and quotas.  
-   - Platform provides UI for logs, usage, and performance, and an admin screen to `pause` or `revoke` agent access.
+Status tracking: pending → provisioning → deployed.
 
-6. **Billing**
-   - Pricing model: monthly subscription for hosted agent + usage (tokens, tool calls, external API calls).  
-   - Usage is stored as `UsageRecord` and invoiced monthly.  
-   - API keys gate meters; revoke/rotate keys from admin UI.
+AgentRequests table & model
+
+Store all inbound requests.
+
+Kick off provisioning job asynchronously.
+
+AgentProvisionJob (background worker)
+
+Parses request, generates initial config, sets up prompt template + tool list.
+
+Knowledge ingestion pipeline
+
+Handle uploaded docs, websites, or sample schemas.
+
+Store in knowledge_sources table.
+
+Document processing
+
+Chunking + embeddings with pgvector.
+
+Store chunks + embeddings scoped to org/agent.
+
+AgentVersions table & model
+
+Snapshot configuration + validator report per version.
+
+Automated validation suite
+
+Run smoke tests: prompt/response pairs.
+
+Mark pass/fail, store report.
+
+Operator UI for failed requests
+
+Human review workflow if validation fails.
+
+Agent table & lifecycle
+
+Create record for agent once provision succeeds.
+
+Track status: requested → provisioning → deployed.
+
+API endpoints for agent interaction
+
+POST /agents/:id/query for agent calls.
+
+Auth via API key.
+
+Integration configuration storage
+
+integration_settings:jsonb on Agent model.
+
+Encrypted storage for API keys, OAuth tokens.
+
+Connector implementations
+
+REST webhooks, OAuth integrations, DB adapters.
+
+Agent runtime orchestration
+
+Execute LLM calls, tool calls, memory lookups.
+
+Enforce quotas & budgets.
+
+Monitoring & logs
+
+Store per-call logs + metrics.
+
+Expose in org dashboard.
+
+Admin dashboard for agents
+
+Pause/resume/revoke access.
+
+View validation reports & logs.
+
+API Keys system
+
+Issue, revoke, rotate per org.
+
+Link to usage records.
+
+Usage metering
+
+Track tokens, tool calls, external API hits.
+
+Store in usage_records.
+
+Billing system integration
+
+Monthly subscription + usage-based invoicing.
+
+Stripe/Dwolla integration.
+
+Security & safety baseline
+
+Per-org encryption keys, RBAC.
+
+DLP filters + audit logs.
 
 ---
 
